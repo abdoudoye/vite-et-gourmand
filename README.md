@@ -57,6 +57,53 @@ et `vg_app`.
 Stack : Node.js (version locale testée **26.13.0**), npm, Express, PostgreSQL et
 Argon2id. MongoDB Atlas reste une cible prévue, pas une intégration disponible.
 
+## Gestion des versions avec Git et GitHub
+
+Le projet utilise Git pour assurer le suivi des modifications du code source et
+GitHub pour héberger le dépôt distant.
+
+### Initialisation du dépôt
+
+Commandes d'initialisation d'un **nouveau dépôt uniquement** ; elles ne sont pas
+à rejouer dans le dépôt existant. Avant `git add .`, vérifier que les secrets
+sont exclus par `.gitignore` et contrôler les fichiers avec `git status`.
+
+```bash
+git init
+git add .
+git commit -m "Initialisation du projet"
+git branch -M main
+git remote add origin https://github.com/abdoudoye/vite-et-gourmand.git
+git push -u origin main
+```
+
+Pour récupérer le dépôt existant :
+
+```bash
+git clone https://github.com/abdoudoye/vite-et-gourmand.git
+cd vite-et-gourmand
+```
+
+### Organisation des branches
+
+- `main` : version stable destinée à la production.
+- `develop` : branche d'intégration des évolutions.
+- `feature/*` : branches dédiées aux fonctionnalités et corrections.
+
+### Processus de développement
+
+1. Créer une branche dédiée à une évolution depuis `develop` à jour.
+2. Développer et tester les modifications.
+3. Enregistrer les modifications avec un commit explicite.
+4. Envoyer la branche sur GitHub.
+5. Ouvrir une Pull Request vers `develop`.
+6. Vérifier les modifications et les résultats des tests avant fusion.
+7. Intégrer les évolutions validées dans `main` pour leur mise en production.
+
+Les fichiers contenant des secrets, notamment `.env`, doivent être exclus du
+versionnement. Le fichier `.env.example` fournit uniquement des exemples sans
+secrets. Cette organisation est une décision de projet.
+
 ## Installation locale
 
 Prérequis : Node.js/npm, Git et une base PostgreSQL locale dédiée, déjà initialisée
