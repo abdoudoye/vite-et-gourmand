@@ -8,7 +8,10 @@ const { MenuController } = require("./src/controllers/MenuController.js");
 const { createMenusRouter } = require("./src/routes/menus.routes.js");
 const { createReferencesRouter } = require("./src/routes/references.routes.js");
 const { createPublicReviewsRouter } = require("./src/routes/public-reviews.routes.js");
-const { registrationHandler } = require("./registration.js");
+const { RegistrationRepository } = require("./src/repositories/RegistrationRepository.js");
+const { RegistrationService } = require("./src/services/RegistrationService.js");
+const { RegistrationController } = require("./src/controllers/RegistrationController.js");
+const { createRegistrationRouter } = require("./src/routes/registration.routes.js");
 const { readSessionConfig, createSession, sameOriginMutation } = require("./auth-session.js");
 const { authHandlers } = require("./auth.js");
 const { orderHandlers } = require("./orders.js");
@@ -25,7 +28,10 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   app.disable("x-powered-by");
   app.set("trust proxy", sessionConfig.trustProxy || false);
   app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  app.post("/api/auth/register", express.json({ limit: "16kb" }), registrationHandler({ database, mailer }));
+  const registration = new RegistrationController(new RegistrationService({
+    repository: new RegistrationRepository(database), mailer
+  }));
+  app.use(createRegistrationRouter(registration));
   const sessions = createSession({ config: sessionConfig, database, store: sessionStore });
   const auth = authHandlers({ database, clearCookie: sessions.clear, now });
   const mutation = sameOriginMutation(sessionConfig);
