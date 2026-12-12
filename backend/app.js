@@ -13,7 +13,10 @@ const { RegistrationService } = require("./src/services/RegistrationService.js")
 const { RegistrationController } = require("./src/controllers/RegistrationController.js");
 const { createRegistrationRouter } = require("./src/routes/registration.routes.js");
 const { readSessionConfig, createSession, sameOriginMutation } = require("./auth-session.js");
-const { authHandlers } = require("./auth.js");
+const { AuthRepository } = require("./src/repositories/AuthRepository.js");
+const { AuthService } = require("./src/services/AuthService.js");
+const { AuthController } = require("./src/controllers/AuthController.js");
+const { createAuthRouter } = require("./src/routes/auth.routes.js");
 const { orderHandlers } = require("./orders.js");
 const { readOrderConfig } = require("./order-rules.js");
 const { employeeOrderHandlers } = require("./employee-orders.js");
@@ -33,11 +36,11 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   }));
   app.use(createRegistrationRouter(registration));
   const sessions = createSession({ config: sessionConfig, database, store: sessionStore });
-  const auth = authHandlers({ database, clearCookie: sessions.clear, now });
+  const auth = new AuthController({
+    service: new AuthService({ repository: new AuthRepository(database), now }), clearCookie: sessions.clear
+  });
   const mutation = sameOriginMutation(sessionConfig);
-  app.post("/api/auth/login", mutation, express.json({ limit: "2kb" }), sessions.middleware, auth.login);
-  app.get("/api/auth/me", sessions.middleware, auth.me);
-  app.post("/api/auth/logout", mutation, sessions.middleware, auth.logout);
+  app.use(createAuthRouter(auth, { mutation, sessionMiddleware: sessions.middleware }));
   const orders = orderHandlers({ database, config: orderConfig, mailer, now });
   app.get("/api/orders/checkout", sessions.middleware, orders.checkout);
   app.post("/api/orders/quote", mutation, express.json({ limit: "8kb" }), sessions.middleware, orders.quote);
