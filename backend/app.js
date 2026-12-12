@@ -2,7 +2,10 @@
 
 const express = require("express");
 const path = require("node:path");
-const { getMenus } = require("./menus-repository.js");
+const { MenuRepository } = require("./src/repositories/MenuRepository.js");
+const { MenuService } = require("./src/services/MenuService.js");
+const { MenuController } = require("./src/controllers/MenuController.js");
+const { createMenusRouter } = require("./src/routes/menus.routes.js");
 const { registrationHandler } = require("./registration.js");
 const { readSessionConfig, createSession, sameOriginMutation } = require("./auth-session.js");
 const { authHandlers } = require("./auth.js");
@@ -52,12 +55,6 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   const reviews = reviewHandlers({ database, now });
   app.post("/api/orders/:id/review", mutation, express.json({limit:"16kb"}), sessions.middleware, reviews.create);
   app.get("/api/reviews", reviews.publicList);
-  app.use((error, _req, res, next) => {
-    if (error.type === "entity.too.large") return res.status(413).json({ error: "Formulaire trop volumineux." });
-    if (error.type === "entity.parse.failed") return res.status(400).json({ error: "JSON invalide." });
-    // Ne jamais journaliser d'erreur de session brute ou exposer de pile/SQL.
-    res.status(503).json({ error: "Service indisponible. Réessayez plus tard." });
-  });
   app.get("/api/health/db", async (_req, res) => {
     try {
       if (!database) throw new Error("Configuration absente");
@@ -67,15 +64,18 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
       res.status(503).json({ status: "unavailable" });
     }
   });
-  app.get("/api/menus", async (_req, res) => {
-    try {
-      if (!database) throw new Error("Configuration absente");
-      res.json(await getMenus(database));
-    } catch {
-      res.status(503).json({ error: "Catalogue indisponible. Réessayez plus tard." });
-    }
-  });
+  const menuRepository = new MenuRepository(database);
+  const menuService = new MenuService(menuRepository);
+  const menuController = new MenuController(menuService);
+  app.use(createMenusRouter(menuController));
   app.use("/api", (_req, res) => res.status(404).json({ error: "Ressource introuvable." }));
+  // Apres toutes les routes API, avant les fichiers statiques.
+  app.use((error, _req, res, next) => {
+    if (error.type === "entity.too.large") return res.status(413).json({ error: "Formulaire trop volumineux." });
+    if (error.type === "entity.parse.failed") return res.status(400).json({ error: "JSON invalide." });
+    // Ne jamais journaliser d'erreur de session brute ou exposer de pile/SQL.
+    res.status(503).json({ error: "Service indisponible. Réessayez plus tard." });
+  });
   app.use(express.static(frontendDirectory));
   app.get("/", (_req, res) => res.send("Bienvenue sur Vite & Gourmand !"));
   return app;
