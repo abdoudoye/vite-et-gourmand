@@ -6,6 +6,8 @@ const { MenuRepository } = require("./src/repositories/MenuRepository.js");
 const { MenuService } = require("./src/services/MenuService.js");
 const { MenuController } = require("./src/controllers/MenuController.js");
 const { createMenusRouter } = require("./src/routes/menus.routes.js");
+const { createReferencesRouter } = require("./src/routes/references.routes.js");
+const { createPublicReviewsRouter } = require("./src/routes/public-reviews.routes.js");
 const { registrationHandler } = require("./registration.js");
 const { readSessionConfig, createSession, sameOriginMutation } = require("./auth-session.js");
 const { authHandlers } = require("./auth.js");
@@ -48,13 +50,13 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   app.post("/api/admin/employees", mutation, express.json({limit:"4kb"}), sessions.middleware, admin.createEmployee);
   app.post("/api/admin/employees/:id/deactivate", mutation, express.json({limit:"1kb"}), sessions.middleware, admin.deactivateEmployee);
   app.get("/api/admin/menus", sessions.middleware, admin.menus);
-  app.get("/api/admin/references", sessions.middleware, admin.references);
+  app.use(createReferencesRouter({ list: admin.references }, sessions.middleware));
   app.post("/api/admin/menus/:id", mutation, express.json({limit:"48kb"}), sessions.middleware, admin.updateMenu);
   app.get("/api/admin/reviews", sessions.middleware, admin.reviews);
   app.post("/api/admin/reviews/:id/moderate", mutation, express.json({limit:"1kb"}), sessions.middleware, admin.moderateReview);
   const reviews = reviewHandlers({ database, now });
   app.post("/api/orders/:id/review", mutation, express.json({limit:"16kb"}), sessions.middleware, reviews.create);
-  app.get("/api/reviews", reviews.publicList);
+  app.use(createPublicReviewsRouter({ list: reviews.publicList }));
   app.get("/api/health/db", async (_req, res) => {
     try {
       if (!database) throw new Error("Configuration absente");

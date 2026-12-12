@@ -1,5 +1,8 @@
 "use strict";
 
+const { ReferenceRepository } = require("./src/repositories/ReferenceRepository.js");
+const { ReferenceService } = require("./src/services/ReferenceService.js");
+const { ReferenceController } = require("./src/controllers/ReferenceController.js");
 const argon2 = require("argon2");
 const { SESSION_DURATION } = require("./auth-session");
 const { OrderError, fail, hash } = require("./order-rules");
@@ -57,6 +60,7 @@ function adminHandlers({ database, mailer = null, now = Date.now }) {
       await work(req,res);
     } catch (error) { res.status(error instanceof OrderError ? error.status : 503).json({error:error instanceof OrderError ? error.message : "Administration indisponible. Réessayez plus tard."}); }
   };
+  const references = new ReferenceController(new ReferenceService(new ReferenceRepository(database)), route);
   const transaction = (req,work) => database.transaction(async tx => {
     const query = (...args)=>tx.query(...args);
     await adminFor(query,req.session.userId,true);
@@ -104,11 +108,7 @@ function adminHandlers({ database, mailer = null, now = Date.now }) {
       res.json(result);
     }),
     menus:route(async(req,res)=>res.json((await database.query(`SELECT ${MENU_COLUMNS} FROM vg.menus ORDER BY id LIMIT 50 OFFSET $1`,[page(req.query)])).rows.map(versioned))),
-    references:route(async(_req,res)=>{
-      const themes=(await database.query("SELECT id::text,name FROM vg.themes ORDER BY name")).rows;
-      const diets=(await database.query("SELECT id::text,name FROM vg.diets ORDER BY name")).rows;
-      res.json({themes,diets});
-    }),
+    references: references.list,
     updateMenu:route(async(req,res)=>{
       if (!validId(req.params.id)) fail("Menu introuvable.",404);
       const data=validateMenu(req.body);

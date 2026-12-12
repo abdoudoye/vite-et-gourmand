@@ -1,9 +1,13 @@
 "use strict";
+const { PublicReviewRepository } = require("./src/repositories/PublicReviewRepository.js");
+const { PublicReviewService } = require("./src/services/PublicReviewService.js");
+const { PublicReviewController } = require("./src/controllers/PublicReviewController.js");
 const { SESSION_DURATION } = require("./auth-session");
 const { OrderError, fail } = require("./order-rules");
 const { validId, text, object } = require("./admin");
 
 function reviewHandlers({ database, now = Date.now }) {
+  const publicController = new PublicReviewController(new PublicReviewService(new PublicReviewRepository(database)));
   return {
     async create(req,res) {
       try {
@@ -26,14 +30,7 @@ function reviewHandlers({ database, now = Date.now }) {
         res.status(201).json({message:"Avis enregistré, en attente de validation."});
       } catch(error) {res.status(error instanceof OrderError?error.status:503).json({error:error instanceof OrderError?error.message:"Avis indisponibles. Réessayez plus tard."});}
     },
-    async publicList(_req,res) {
-      try {
-        if (!database) throw new Error();
-        res.json((await database.query(`SELECT r.id::text,r.rating,r.comment,r.is_demo AS "isDemo",r.created_at AS "createdAt"
-          FROM vg.reviews r JOIN vg.orders o ON o.id=r.order_id WHERE r.moderation_status='valide' AND o.status_code='terminee'
-          ORDER BY r.created_at DESC,r.id DESC LIMIT 20`)).rows);
-      } catch {res.status(503).json({error:"Avis indisponibles."});}
-    }
+    publicList: publicController.list
   };
 }
 module.exports={reviewHandlers};
