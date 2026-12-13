@@ -21,6 +21,7 @@ const { orderHandlers } = require("./orders.js");
 const { readOrderConfig } = require("./order-rules.js");
 const { employeeOrderHandlers } = require("./employee-orders.js");
 const { adminHandlers } = require("./admin.js");
+const { createReviewsRouter } = require("./src/routes/reviews.routes.js");
 const { reviewHandlers } = require("./reviews.js");
 
 // Chemin absolu basé sur ce fichier, indépendant du dossier de lancement de Node.
@@ -61,10 +62,8 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   app.get("/api/admin/menus", sessions.middleware, admin.menus);
   app.use(createReferencesRouter({ list: admin.references }, sessions.middleware));
   app.post("/api/admin/menus/:id", mutation, express.json({limit:"48kb"}), sessions.middleware, admin.updateMenu);
-  app.get("/api/admin/reviews", sessions.middleware, admin.reviews);
-  app.post("/api/admin/reviews/:id/moderate", mutation, express.json({limit:"1kb"}), sessions.middleware, admin.moderateReview);
   const reviews = reviewHandlers({ database, now });
-  app.post("/api/orders/:id/review", mutation, express.json({limit:"16kb"}), sessions.middleware, reviews.create);
+  app.use(createReviewsRouter({ create: reviews.create, list: admin.reviews, moderate: admin.moderateReview }, { mutation, sessionMiddleware: sessions.middleware }));
   app.use(createPublicReviewsRouter({ list: reviews.publicList }));
   app.get("/api/health/db", async (_req, res) => {
     try {

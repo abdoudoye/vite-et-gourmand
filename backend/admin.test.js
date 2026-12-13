@@ -141,6 +141,7 @@ test("CSRF : mutations sans en-tête attendu ou depuis une origine externe bloqu
     assert.equal((await call(`/api/admin/employees/${employeeId}/deactivate`,"POST",{},adminCookie,headers)).status,403);
     assert.equal((await call("/api/admin/menus/1","POST",{},adminCookie,headers)).status,403);
     assert.equal((await call("/api/admin/reviews/1/moderate","POST",{status:"valide"},adminCookie,headers)).status,403);
+    assert.equal((await call("/api/orders/1/review","POST",{rating:5,comment:"Avis fictif"},clientCookie,headers)).status,403);
   }
 });
 test("administrateur désactivé ou rétrogradé : droits relus pour une session déjà ouverte",async()=>{

@@ -3,32 +3,17 @@
 const { ReferenceRepository } = require("./src/repositories/ReferenceRepository.js");
 const { ReferenceService } = require("./src/services/ReferenceService.js");
 const { ReferenceController } = require("./src/controllers/ReferenceController.js");
+const { ReviewRepository } = require("./src/repositories/ReviewRepository");
+const { ReviewService } = require("./src/services/ReviewService");
+const { ReviewController } = require("./src/controllers/ReviewController");
 const argon2 = require("argon2");
 const { SESSION_DURATION } = require("./auth-session");
 const { OrderError, fail, hash } = require("./order-rules");
 const { validateRegistration } = require("./registration");
-const validId = (value) => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+const { validId, object, text, integer, page } = require("./src/validation/admin-input");
 const STAFF_COLUMNS = 'id::text,first_name AS "firstName",last_name AS "lastName",email,phone,is_active AS "isActive",is_demo AS "isDemo",created_at AS "createdAt",deactivated_at AS "deactivatedAt"';
 const MENU_COLUMNS = 'id::text,title,description,theme_id::text AS "themeId",diet_id::text AS "dietId",minimum_people AS "minimumPeople",base_price_cents AS "basePriceCents",stock_available AS stock,order_conditions AS "orderConditions",storage_conditions AS "storageConditions",notice_hours AS "noticeHours",is_demo AS "isDemo",archived_at AS "archivedAt"';
 
-function object(body, allowed) {
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) fail("Champs du formulaire invalides.");
-}
-function text(value, max, multiline = false) {
-  if (typeof value !== "string") fail("Texte requis.");
-  const result = value.trim();
-  if (!result || result.length > max || /[\p{Cc}\p{Cf}<>]/u.test(multiline ? result.replace(/[\r\n\t]/g,"") : result)) fail("Texte vide, trop long ou contenant des caractères interdits.");
-  return result;
-}
-function integer(value, minimum, maximum) {
-  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) fail("Nombre entier hors limites.");
-  return value;
-}
-function page(query) {
-  const value = query.offset ?? "0";
-  if (typeof value !== "string" || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) fail("Page invalide.");
-  return Number(value);
-}
 function validateEmployee(body) {
   object(body, ["firstName","lastName","email","phone","password","passwordConfirmation","isDemo"]);
   const { data, errors } = validateRegistration(body);
@@ -66,6 +51,7 @@ function adminHandlers({ database, mailer = null, now = Date.now }) {
     await adminFor(query,req.session.userId,true);
     return work(query);
   });
+  const reviewController = new ReviewController({ service: new ReviewService(new ReviewRepository(database)), database, now, protect: route, transaction });
   return {
     dashboard:route(async(_req,res)=>res.json({statistics:{available:false,reason:"MongoDB non configuré. Les statistiques par menu et le chiffre d’affaires par période restent à intégrer."}})),
     employees:route(async(req,res)=>res.json((await database.query(`SELECT ${STAFF_COLUMNS} FROM vg.users WHERE role_code='employe' ORDER BY id DESC LIMIT 50 OFFSET $1`,[page(req.query)])).rows)),
@@ -123,29 +109,8 @@ function adminHandlers({ database, mailer = null, now = Date.now }) {
       });
       res.json(result);
     }),
-    reviews:route(async(req,res)=>{
-      const status=req.query.status??"en_attente";
-      if (!["en_attente","valide","refuse"].includes(status)) fail("Statut d’avis invalide.");
-      res.json((await database.query(`SELECT r.id::text,o.reference,o.status_code AS "orderStatus",r.rating,r.comment,r.moderation_status AS status,
-        r.is_demo AS "isDemo",r.created_at AS "createdAt",r.moderated_at AS "moderatedAt",r.moderated_by_user_id::text AS "moderatorId"
-        FROM vg.reviews r JOIN vg.orders o ON o.id=r.order_id WHERE r.moderation_status=$1 ORDER BY r.created_at,r.id LIMIT 50 OFFSET $2`,[status,page(req.query)])).rows);
-    }),
-    moderateReview:route(async(req,res)=>{
-      if (!validId(req.params.id)) fail("Avis introuvable.",404);
-      object(req.body,["status"]);
-      if (!["valide","refuse"].includes(req.body.status)) fail("Décision de modération invalide.");
-      const result=await transaction(req,async query=>{
-        const review=(await query("SELECT order_id,moderation_status FROM vg.reviews WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
-        if (!review) fail("Avis introuvable.",404);
-        const order=(await query("SELECT status_code FROM vg.orders WHERE id=$1 FOR SHARE",[review.order_id])).rows[0];
-        if (order?.status_code!=="terminee") fail("Seuls les avis liés à une commande terminée peuvent être modérés.",409);
-        if (review.moderation_status===req.body.status) return {replayed:true};
-        if (review.moderation_status!=="en_attente") fail("Cet avis a déjà été modéré.",409);
-        await query("UPDATE vg.reviews SET moderation_status=$1,moderated_by_user_id=$2,moderated_at=now() WHERE id=$3",[req.body.status,req.session.userId,req.params.id]);
-        return {replayed:false};
-      });
-      res.json(result);
-    })
+    reviews: reviewController.list,
+    moderateReview: reviewController.moderate
   };
 }
 module.exports={adminHandlers,validateEmployee,validateMenu,validId,text,object,page};
