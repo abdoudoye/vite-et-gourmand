@@ -6,13 +6,15 @@ const { ReferenceController } = require("./src/controllers/ReferenceController.j
 const { ReviewRepository } = require("./src/repositories/ReviewRepository");
 const { ReviewService } = require("./src/services/ReviewService");
 const { ReviewController } = require("./src/controllers/ReviewController");
+const { AdminMenuRepository } = require("./src/repositories/AdminMenuRepository");
+const { AdminMenuService, validateMenu } = require("./src/services/AdminMenuService");
+const { AdminMenuController } = require("./src/controllers/AdminMenuController");
 const argon2 = require("argon2");
 const { SESSION_DURATION } = require("./auth-session");
-const { OrderError, fail, hash } = require("./order-rules");
+const { OrderError, fail } = require("./order-rules");
 const { validateRegistration } = require("./registration");
-const { validId, object, text, integer, page } = require("./src/validation/admin-input");
+const { validId, object, text, page } = require("./src/validation/admin-input");
 const STAFF_COLUMNS = 'id::text,first_name AS "firstName",last_name AS "lastName",email,phone,is_active AS "isActive",is_demo AS "isDemo",created_at AS "createdAt",deactivated_at AS "deactivatedAt"';
-const MENU_COLUMNS = 'id::text,title,description,theme_id::text AS "themeId",diet_id::text AS "dietId",minimum_people AS "minimumPeople",base_price_cents AS "basePriceCents",stock_available AS stock,order_conditions AS "orderConditions",storage_conditions AS "storageConditions",notice_hours AS "noticeHours",is_demo AS "isDemo",archived_at AS "archivedAt"';
 
 function validateEmployee(body) {
   object(body, ["firstName","lastName","email","phone","password","passwordConfirmation","isDemo"]);
@@ -20,14 +22,6 @@ function validateEmployee(body) {
   if (["firstName","lastName","email","phone","password","passwordConfirmation"].some(key => errors[key]) || typeof body.isDemo !== "boolean") fail("Vérifiez l’identité, le téléphone, l’email et les deux mots de passe (10 à 128 caractères, majuscule, minuscule, chiffre, caractère spécial).");
   return { ...data, isDemo: body.isDemo };
 }
-function validateMenu(body) {
-  object(body, ["title","description","themeId","dietId","minimumPeople","basePriceCents","stock","orderConditions","storageConditions","noticeHours","version"]);
-  if (!validId(body.themeId) || !validId(body.dietId) || typeof body.version !== "string" || !/^[a-f0-9]{64}$/.test(body.version)) fail("Références ou version invalides. Rechargez le menu.");
-  return { title:text(body.title,150),description:text(body.description,5000,true),themeId:body.themeId,dietId:body.dietId,
-    minimumPeople:integer(body.minimumPeople,1,10000),basePriceCents:integer(body.basePriceCents,0,100000000),stock:integer(body.stock,0,1000000),
-    orderConditions:text(body.orderConditions,5000,true),storageConditions:text(body.storageConditions,5000,true),noticeHours:integer(body.noticeHours,0,8760),version:body.version };
-}
-const versioned = menu => ({ ...menu,version:hash(menu) });
 async function adminFor(query, id, lock = false) {
   const user = (await query(`SELECT id::text,role_code,is_active,deactivated_at FROM vg.users WHERE id=$1${lock ? " FOR SHARE" : ""}`, [id])).rows[0];
   if (!user || !user.is_active || user.deactivated_at !== null) fail("Authentification requise.",401);
@@ -51,6 +45,7 @@ function adminHandlers({ database, mailer = null, now = Date.now }) {
     await adminFor(query,req.session.userId,true);
     return work(query);
   });
+  const adminMenus = new AdminMenuController({ service: new AdminMenuService(new AdminMenuRepository(database)), protect: route, transaction });
   const reviewController = new ReviewController({ service: new ReviewService(new ReviewRepository(database)), database, now, protect: route, transaction });
   return {
     dashboard:route(async(_req,res)=>res.json({statistics:{available:false,reason:"MongoDB non configuré. Les statistiques par menu et le chiffre d’affaires par période restent à intégrer."}})),
@@ -93,22 +88,9 @@ function adminHandlers({ database, mailer = null, now = Date.now }) {
       });
       res.json(result);
     }),
-    menus:route(async(req,res)=>res.json((await database.query(`SELECT ${MENU_COLUMNS} FROM vg.menus ORDER BY id LIMIT 50 OFFSET $1`,[page(req.query)])).rows.map(versioned))),
+    menus: adminMenus.list,
     references: references.list,
-    updateMenu:route(async(req,res)=>{
-      if (!validId(req.params.id)) fail("Menu introuvable.",404);
-      const data=validateMenu(req.body);
-      const result=await transaction(req,async query=>{
-        const current=(await query(`SELECT ${MENU_COLUMNS} FROM vg.menus WHERE id=$1 FOR UPDATE`,[req.params.id])).rows[0];
-        if (!current) fail("Menu introuvable.",404);
-        if (hash(current)!==data.version) fail("Le menu ou son stock a changé. Rechargez-le avant de modifier.",409);
-        if (!(await query("SELECT id FROM vg.themes WHERE id=$1",[data.themeId])).rows.length || !(await query("SELECT id FROM vg.diets WHERE id=$1",[data.dietId])).rows.length) fail("Thème ou régime inexistant.");
-        return versioned((await query(`UPDATE vg.menus SET title=$1,description=$2,theme_id=$3,diet_id=$4,minimum_people=$5,base_price_cents=$6,
-          stock_available=$7,order_conditions=$8,storage_conditions=$9,notice_hours=$10 WHERE id=$11 RETURNING ${MENU_COLUMNS}`,
-        [data.title,data.description,data.themeId,data.dietId,data.minimumPeople,data.basePriceCents,data.stock,data.orderConditions,data.storageConditions,data.noticeHours,req.params.id])).rows[0]);
-      });
-      res.json(result);
-    }),
+    updateMenu: adminMenus.update,
     reviews: reviewController.list,
     moderateReview: reviewController.moderate
   };

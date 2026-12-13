@@ -20,6 +20,7 @@ const { createAuthRouter } = require("./src/routes/auth.routes.js");
 const { orderHandlers } = require("./orders.js");
 const { readOrderConfig } = require("./order-rules.js");
 const { employeeOrderHandlers } = require("./employee-orders.js");
+const { createAdminMenusRouter } = require("./src/routes/admin-menus.routes.js");
 const { adminHandlers } = require("./admin.js");
 const { createReviewsRouter } = require("./src/routes/reviews.routes.js");
 const { reviewHandlers } = require("./reviews.js");
@@ -59,9 +60,8 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   app.get("/api/admin/employees", sessions.middleware, admin.employees);
   app.post("/api/admin/employees", mutation, express.json({limit:"4kb"}), sessions.middleware, admin.createEmployee);
   app.post("/api/admin/employees/:id/deactivate", mutation, express.json({limit:"1kb"}), sessions.middleware, admin.deactivateEmployee);
-  app.get("/api/admin/menus", sessions.middleware, admin.menus);
+  app.use(createAdminMenusRouter({ list: admin.menus, update: admin.updateMenu }, { mutation, sessionMiddleware: sessions.middleware }));
   app.use(createReferencesRouter({ list: admin.references }, sessions.middleware));
-  app.post("/api/admin/menus/:id", mutation, express.json({limit:"48kb"}), sessions.middleware, admin.updateMenu);
   const reviews = reviewHandlers({ database, now });
   app.use(createReviewsRouter({ create: reviews.create, list: admin.reviews, moderate: admin.moderateReview }, { mutation, sessionMiddleware: sessions.middleware }));
   app.use(createPublicReviewsRouter({ list: reviews.publicList }));
