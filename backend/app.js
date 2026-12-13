@@ -21,6 +21,7 @@ const { orderHandlers } = require("./orders.js");
 const { readOrderConfig } = require("./order-rules.js");
 const { employeeOrderHandlers } = require("./employee-orders.js");
 const { createAdminMenusRouter } = require("./src/routes/admin-menus.routes.js");
+const { createAdminEmployeesRouter } = require("./src/routes/admin-employees.routes.js");
 const { adminHandlers } = require("./admin.js");
 const { createReviewsRouter } = require("./src/routes/reviews.routes.js");
 const { reviewHandlers } = require("./reviews.js");
@@ -57,9 +58,7 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   app.post("/api/employee/orders/:id/decision", mutation, express.json({ limit:"4kb" }), sessions.middleware, employee.decision);
   const admin = adminHandlers({ database, mailer, now });
   app.get("/api/admin/dashboard", sessions.middleware, admin.dashboard);
-  app.get("/api/admin/employees", sessions.middleware, admin.employees);
-  app.post("/api/admin/employees", mutation, express.json({limit:"4kb"}), sessions.middleware, admin.createEmployee);
-  app.post("/api/admin/employees/:id/deactivate", mutation, express.json({limit:"1kb"}), sessions.middleware, admin.deactivateEmployee);
+  app.use(createAdminEmployeesRouter({ list: admin.employees, create: admin.createEmployee, deactivate: admin.deactivateEmployee }, { mutation, sessionMiddleware: sessions.middleware }));
   app.use(createAdminMenusRouter({ list: admin.menus, update: admin.updateMenu }, { mutation, sessionMiddleware: sessions.middleware }));
   app.use(createReferencesRouter({ list: admin.references }, sessions.middleware));
   const reviews = reviewHandlers({ database, now });
