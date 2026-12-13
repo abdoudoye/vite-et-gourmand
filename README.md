@@ -57,6 +57,30 @@ et `vg_app`.
 Stack : Node.js (version locale testée **26.13.0**), npm, Express, PostgreSQL et
 Argon2id. MongoDB Atlas reste une cible prévue, pas une intégration disponible.
 
+### Architecture backend en couches — 13 décembre 2026
+
+Les dix modules refactorisés sont le catalogue, les références, les avis publics,
+l'inscription, l'authentification et les sessions, la création/modération des avis,
+les menus administratifs, les comptes employés, les commandes employé et client.
+Les classes CommonJS de `backend/src/controllers/`, `backend/src/services/`
+et `backend/src/repositories/` séparent HTTP, règles métier et accès aux données.
+Les dépendances sont injectées ; les routes sont dans `backend/src/routes/`.
+Les façades historiques restent compatibles.
+
+L'enregistrement direct des routes préserve `app.param` (A01) ; les factories
+restent disponibles. `AdminAccessRepository` isole les lectures administratives
+(A02), sans décider des autorisations. Le wrapper `database.js` exécute les
+transactions ; les notifications suivent leur validation selon le parcours.
+
+Référence : **292 tests réussis**, **0 vulnérabilité npm**, **aucun cycle sur
+102 fichiers JavaScript**, **777 comparaisons différentielles sans écart observé**.
+Les tests HTTP et PGlite ne valident pas la concurrence PostgreSQL multi-connexion
+ni un SMTP réel. A03 et les écarts fonctionnels Studi restent ouverts.
+
+Voir [l'audit et ses diagrammes](docs/AUDIT_ARCHITECTURE_POO.md) et
+[la fiche pédagogique](docs/FICHE_PEDAGOGIQUE_POO.md) pour les responsabilités,
+les transactions, les résultats et les limites.
+
 ## Gestion des versions avec Git et GitHub
 
 Le projet utilise Git pour assurer le suivi des modifications du code source et
