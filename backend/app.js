@@ -20,12 +20,12 @@ const { createAuthRouter } = require("./src/routes/auth.routes.js");
 const { registerCustomerOrderRoutes } = require("./src/routes/customer-orders.routes.js");
 const { orderHandlers } = require("./orders.js");
 const { readOrderConfig } = require("./order-rules.js");
-const { createEmployeeOrdersRouter } = require("./src/routes/employee-orders.routes.js");
+const { registerEmployeeOrderRoutes } = require("./src/routes/employee-orders.routes.js");
 const { employeeOrderHandlers } = require("./employee-orders.js");
-const { createAdminMenusRouter } = require("./src/routes/admin-menus.routes.js");
-const { createAdminEmployeesRouter } = require("./src/routes/admin-employees.routes.js");
+const { registerAdminMenuRoutes } = require("./src/routes/admin-menus.routes.js");
+const { registerAdminEmployeeRoutes } = require("./src/routes/admin-employees.routes.js");
 const { adminHandlers } = require("./admin.js");
-const { createReviewsRouter } = require("./src/routes/reviews.routes.js");
+const { registerReviewRoutes } = require("./src/routes/reviews.routes.js");
 const { reviewHandlers } = require("./reviews.js");
 
 // Chemin absolu basé sur ce fichier, indépendant du dossier de lancement de Node.
@@ -49,14 +49,14 @@ function createApp({ database = null, mailer = null, sessionConfig = readSession
   const orders = orderHandlers({ database, config: orderConfig, mailer, now });
   registerCustomerOrderRoutes(app, orders, { mutation, sessionMiddleware: sessions.middleware });
   const employee = employeeOrderHandlers({ database, now });
-  app.use(createEmployeeOrdersRouter(employee, { mutation, sessionMiddleware: sessions.middleware }));
+  registerEmployeeOrderRoutes(app, employee, { mutation, sessionMiddleware: sessions.middleware });
   const admin = adminHandlers({ database, mailer, now });
   app.get("/api/admin/dashboard", sessions.middleware, admin.dashboard);
-  app.use(createAdminEmployeesRouter({ list: admin.employees, create: admin.createEmployee, deactivate: admin.deactivateEmployee }, { mutation, sessionMiddleware: sessions.middleware }));
-  app.use(createAdminMenusRouter({ list: admin.menus, update: admin.updateMenu }, { mutation, sessionMiddleware: sessions.middleware }));
+  registerAdminEmployeeRoutes(app, { list: admin.employees, create: admin.createEmployee, deactivate: admin.deactivateEmployee }, { mutation, sessionMiddleware: sessions.middleware });
+  registerAdminMenuRoutes(app, { list: admin.menus, update: admin.updateMenu }, { mutation, sessionMiddleware: sessions.middleware });
   app.use(createReferencesRouter({ list: admin.references }, sessions.middleware));
   const reviews = reviewHandlers({ database, now });
-  app.use(createReviewsRouter({ create: reviews.create, list: admin.reviews, moderate: admin.moderateReview }, { mutation, sessionMiddleware: sessions.middleware }));
+  registerReviewRoutes(app, { create: reviews.create, list: admin.reviews, moderate: admin.moderateReview }, { mutation, sessionMiddleware: sessions.middleware });
   app.use(createPublicReviewsRouter({ list: reviews.publicList }));
   app.get("/api/health/db", async (_req, res) => {
     try {
