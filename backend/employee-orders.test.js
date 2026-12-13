@@ -10,9 +10,14 @@ const {PGlite}=require("@electric-sql/pglite");
 const {createApp}=require("./app");
 const {readSessionConfig}=require("./auth-session");
 const {validateDecision}=require("./employee-orders");
-let db,server,base,clientCookie,employeeCookie,adminCookie,employeeId;
+let db,server,base,clientCookie,employeeCookie,adminCookie,employeeId,failAfterSql=null,failConfirmation=false;
+const confirmations=[];
 const password="ExempleFictif42!";
-const database={query:(...args)=>db.query(...args),transaction:(work)=>db.transaction(tx=>work({query:(...args)=>tx.query(...args)}))};
+const database={query:(...args)=>db.query(...args),transaction:(work)=>db.transaction(tx=>work({query:async(sql,values)=>{
+  const result=await tx.query(sql,values);
+  if(failAfterSql && sql.startsWith(failAfterSql))throw new Error("Panne simulée après exécution SQL en mémoire");
+  return result;
+}}))};
 const input={menuId:1,people:6,serviceDate:"2035-12-20",deliveryDate:"2035-12-20",deliveryTime:"12:00",street:"1 voie Fictive",additionalLine:"",postalCode:"33000",city:"Bordeaux",countryCode:"FR",conditionsAccepted:true};
 async function call(route,method="GET",body,cookie=employeeCookie,extraHeaders={}){
   return fetch(base+route,{method,headers:{"Content-Type":"application/json","X-Requested-With":"ViteGourmand",...(cookie?{Cookie:cookie}:{}),...extraHeaders},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -38,7 +43,7 @@ before(async()=>{
   employeeId=users.employe;
   await db.query("UPDATE vg.menus SET stock_available=30 WHERE id=1");
   await db.exec("SET ROLE vg_app;");
-  server=createApp({database,sessionConfig:readSessionConfig({SESSION_SECRET:"secret-fictif-espace-employe-1234567890"})}).listen(0,"127.0.0.1");await once(server,"listening");base=`http://127.0.0.1:${server.address().port}`;
+  server=createApp({database,mailer:{async sendOrderConfirmation(recipient,order){confirmations.push({recipient,orderId:order.id});if(failConfirmation)throw new Error("Panne SMTP fictive");}},sessionConfig:readSessionConfig({SESSION_SECRET:"secret-fictif-espace-employe-1234567890"})}).listen(0,"127.0.0.1");await once(server,"listening");base=`http://127.0.0.1:${server.address().port}`;
   for(const [role,setter]of [["utilisateur",c=>{clientCookie=c;}],["employe",c=>{employeeCookie=c;}],["administrateur",c=>{adminCookie=c;}]]){
     const response=await call("/api/auth/login","POST",{email:role+".stafftest@example.test",password},"");assert.equal(response.status,200);setter(response.headers.get("set-cookie").split(";")[0]);
     const result=await response.json();assert.equal(result.user.role,role);assert.ok(!JSON.stringify(result).includes(hash));
@@ -151,4 +156,46 @@ test("privilèges ciblés : aucun droit sur les totaux, l'historique direct ou c
 test("contact refusé si date future/impossible, texte dangereux ou méthode non autorisée",()=>{
   const now=Date.now();
   for(const change of [{reason:"<script>"},{reason:"x".repeat(501)},{contact:{method:"email",at:new Date(now+60000).toISOString()}},{contact:{method:"email",at:"2026-02-30T10:00:00Z"}},{contact:{method:"fax",at:new Date(now).toISOString()}}])assert.throws(()=>validateDecision({...refuse(),...change},now));
+});
+
+test("refus : rollback réel après contact, stock, statut ou lecture finale ; une seule restitution après reprise",async()=>{
+  const order=await createOrder(),beforeStock=await stock();
+  const original=await json(`/api/employee/orders/${order.id}`);
+  for(const prefix of ["INSERT INTO vg.order_contacts","UPDATE vg.menus","UPDATE vg.orders","SELECT o.id::text","SELECT customer_first_name","SELECT gross_amount_cents","SELECT h.status_code","SELECT contact_method"]){
+    failAfterSql=prefix;
+    try {assert.equal((await call(`/api/employee/orders/${order.id}/decision`,"POST",refuse())).status,503,prefix);}
+    finally {failAfterSql=null;}
+    assert.equal(await stock(),beforeStock,prefix);
+    assert.deepEqual(await json(`/api/employee/orders/${order.id}`),original,prefix);
+  }
+  const result=await json(`/api/employee/orders/${order.id}/decision`,"POST",refuse());
+  assert.equal(result.replayed,false);assert.equal(result.order.contacts.length,1);assert.equal(result.order.history.length,2);
+  assert.equal(await stock(),beforeStock+1);
+  assert.equal((await json(`/api/employee/orders/${order.id}/decision`,"POST",refuse())).replayed,true);
+  assert.equal(await stock(),beforeStock+1);
+});
+
+test("acceptation : rollback réel de accepted_at et du trigger d'historique si la réponse ne peut pas être relue",async()=>{
+  const order=await createOrder(),beforeStock=await stock();
+  const original=await json(`/api/employee/orders/${order.id}`);
+  failAfterSql="SELECT h.status_code";
+  try {assert.equal((await call(`/api/employee/orders/${order.id}/decision`,"POST",{status:"accepte"})).status,503);}
+  finally {failAfterSql=null;}
+  assert.equal(await stock(),beforeStock);
+  assert.deepEqual(await json(`/api/employee/orders/${order.id}`),original);
+});
+
+test("notifications : les décisions employé ne renvoient ni ne modifient les confirmations client, même en attente",async()=>{
+  for(const smtpFailure of [false,true]){
+    failConfirmation=smtpFailure;
+    let order;
+    try {order=await createOrder();}finally{failConfirmation=false;}
+    const sentBefore=confirmations.length;
+    const before=(await inspect("SELECT id,kind,status,attempts,sent_at FROM vg.email_outbox WHERE order_id=$1 ORDER BY id",[order.id])).rows;
+    assert.equal(before.length,1);assert.equal(before[0].status,smtpFailure?"en_attente":"envoye");
+    await json(`/api/employee/orders/${order.id}/decision`,"POST",refuse());
+    await json(`/api/employee/orders/${order.id}/decision`,"POST",refuse(),200,adminCookie);
+    assert.equal(confirmations.length,sentBefore);
+    assert.deepEqual((await inspect("SELECT id,kind,status,attempts,sent_at FROM vg.email_outbox WHERE order_id=$1 ORDER BY id",[order.id])).rows,before);
+  }
 });
