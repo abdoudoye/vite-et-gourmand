@@ -12,12 +12,20 @@ const { readSessionConfig } = require("./auth-session");
 const { addressKey, validateOrder } = require("./order-rules");
 let db, server, base, firstCookie, secondCookie, firstUser, secondUser;
 let clock = Date.now();
+let failAfterSql = null, failMark = false;
 const password = "ExempleFictif42!";
 const testMailer = {};
 const input = { menuId: 1, people: 11, serviceDate: "2030-12-20", deliveryDate: "2030-12-20", deliveryTime: "10:00", street: "1 voie Fictive", additionalLine: "", postalCode: "33000", city: "Bordeaux", countryCode: "FR", conditionsAccepted: true };
 const database = {
-  query: (...args) => db.query(...args),
-  transaction: (work) => db.transaction((tx) => work({ query: (...args) => tx.query(...args) }))
+  query: (...args) => {
+    if (failMark && args[0].startsWith("UPDATE vg.email_outbox")) throw new Error("Marquage fictif indisponible");
+    return db.query(...args);
+  },
+  transaction: (work) => db.transaction((tx) => work({ query: async (sql, values) => {
+    const result = await tx.query(sql, values);
+    if (failAfterSql && sql.startsWith(failAfterSql)) throw new Error("Panne simulée après exécution SQL en mémoire");
+    return result;
+  } }))
 };
 async function call(route, method = "GET", body, cookie = firstCookie) {
   return fetch(base + route, { method, headers: { "Content-Type": "application/json", "X-Requested-With": "ViteGourmand", ...(cookie ? { Cookie: cookie } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -224,4 +232,87 @@ test("confirmation email : transport simulé après commit, aucun doublon sur re
   const pending=await confirm(await quote());assert.equal(pending.confirmationEmail,"pending");
   assert.equal((await inspect("SELECT status FROM vg.email_outbox WHERE order_id=$1",[pending.order.id])).rows[0].status,"en_attente");
   delete testMailer.sendOrderConfirmation;
+});
+
+async function transactionSnapshot() {
+  const result = { stock: await stock() };
+  // Tables fixes exclusivement dans le moteur SQL de test en mémoire.
+  for (const table of ["orders", "order_items", "order_status_history", "email_outbox", "order_receipts"]) {
+    result[table] = (await inspect(`SELECT to_jsonb(t) AS value FROM vg.${table} t ORDER BY to_jsonb(t)::text`)).rows;
+  }
+  return result;
+}
+
+test("création : rollback réel après chaque écriture et lecture finale ; même paire réutilisable après échec", async () => {
+  await db.query("UPDATE vg.menus SET stock_available=30 WHERE id=1");
+  const q = await quote(), key = randomUUID(), before = await transactionSnapshot();
+  for (const prefix of ["UPDATE vg.menus", "INSERT INTO vg.orders", "INSERT INTO vg.order_items", "INSERT INTO vg.email_outbox", "INSERT INTO vg.order_receipts", "SELECT o.id::text"]) {
+    failAfterSql = prefix;
+    try { assert.equal((await call("/api/orders", "POST", { quoteId:q.quoteId, idempotencyKey:key })).status,503,prefix); }
+    finally { failAfterSql = null; }
+    assert.deepEqual(await transactionSnapshot(),before,prefix);
+  }
+  const made = await confirm(q,key); assert.equal(made.replayed,false);
+  assert.equal(await stock(),before.stock-1);
+  assert.equal((await confirm(q,key,200)).order.id,made.order.id);
+  assert.equal(await stock(),before.stock-1);
+});
+
+test("modification : rollback réel de la commande, des montants, de l'outbox et du reçu sans toucher la réservation", async () => {
+  const made = await confirm(await quote());
+  const q = await json(`/api/orders/${made.order.id}/quote`,"POST",{...input,people:6,street:"Nouvelle voie fictive"});
+  const key = randomUUID(), before = await transactionSnapshot();
+  for (const prefix of ["UPDATE vg.orders", "UPDATE vg.order_items", "INSERT INTO vg.email_outbox", "INSERT INTO vg.order_receipts", "SELECT o.id::text"]) {
+    failAfterSql = prefix;
+    try { assert.equal((await call("/api/orders","POST",{quoteId:q.quoteId,idempotencyKey:key})).status,503,prefix); }
+    finally { failAfterSql = null; }
+    assert.deepEqual(await transactionSnapshot(),before,prefix);
+  }
+  const updated = await confirm(q,key);
+  assert.equal(updated.order.id,made.order.id); assert.equal(updated.order.totalCents,18000);
+  assert.equal(updated.order.history.length,made.order.history.length);
+  assert.equal(await stock(),before.stock);
+});
+
+test("annulation : rollback réel après restitution ou statut, puis restitution unique au replay", async () => {
+  const made = await confirm(await quote()), before = await transactionSnapshot();
+  for (const prefix of ["UPDATE vg.menus", "UPDATE vg.orders"]) {
+    failAfterSql = prefix;
+    try { assert.equal((await call(`/api/orders/${made.order.id}/cancel`,"POST",{reason:"Motif fictif"})).status,503); }
+    finally { failAfterSql = null; }
+    assert.deepEqual(await transactionSnapshot(),before,prefix);
+  }
+  for (let i=0;i<2;i++) assert.equal((await call(`/api/orders/${made.order.id}/cancel`,"POST",{reason:"Motif fictif"})).status,204);
+  assert.equal(await stock(),before.stock+1);
+  const order = await json(`/api/orders/${made.order.id}`);
+  assert.deepEqual(order.history.map(h=>h.status),["en_attente","annulee"]);
+});
+
+test("email accepté puis marquage indisponible : commande et reçu conservés, replay sans second envoi", async () => {
+  let sent = 0;
+  testMailer.sendOrderConfirmation = async (_recipient, order) => {
+    assert.equal((await db.query("SELECT id FROM vg.orders WHERE id=$1",[order.id])).rows.length,1);
+    sent++;
+  };
+  const q = await quote(), key = randomUUID(), before = await stock();
+  failMark = true;
+  let made;
+  try { made = await confirm(q,key); }
+  finally { failMark = false; }
+  try {
+    assert.equal(made.confirmationEmail,"pending"); assert.equal(sent,1); assert.equal(await stock(),before-1);
+    assert.equal((await inspect("SELECT status FROM vg.email_outbox WHERE order_id=$1",[made.order.id])).rows[0].status,"en_attente");
+    const replay = await confirm(q,key,200);
+    assert.equal(replay.confirmationEmail,"pending"); assert.equal(sent,1); assert.equal(await stock(),before-1);
+  } finally { delete testMailer.sendOrderConfirmation; }
+});
+
+test("HTTP : prix, identité et statut injectés ne remplacent ni le devis ni le compte authentifié", async () => {
+  const q = await quote({totalCents:1,grossCents:1,discountPercent:100,deliveryCents:0,userId:secondUser,customerEmail:"autre@example.test",status:"terminee"});
+  assert.equal(q.totalCents,29700);
+  const response = await call("/api/orders","POST",{quoteId:q.quoteId,idempotencyKey:randomUUID(),totalCents:1,menuId:2,userId:secondUser,status:"terminee"});
+  assert.equal(response.status,201); const made = await response.json();
+  assert.equal(made.order.totalCents,29700); assert.equal(made.order.menuId,1); assert.equal(made.order.status,"en_attente");
+  const saved = (await inspect("SELECT user_id::text,customer_email FROM vg.orders WHERE id=$1",[made.order.id])).rows[0];
+  assert.equal(saved.user_id,firstUser); assert.equal(saved.customer_email,"commande.un@example.test");
 });
